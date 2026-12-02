@@ -1,4 +1,5 @@
-﻿"use client";
+﻿
+"use client";
 
 import AuthGuard from "@/components/auth/AuthGuard";
 import {
@@ -42,18 +43,20 @@ function ClipsContent() {
   const [muted, setMuted] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const fetchClips = useCallback(async () => {
+    const posts = await getPosts("for-you");
+
+    return posts.filter(
+      (post) => post.type === "clip" && Boolean(post.videoUrl),
+    );
+  }, []);
+
   const loadClips = useCallback(async () => {
     try {
-      setLoading(true);
+      const nextClips = await fetchClips();
+
       setLoadError("");
-
-      const posts = await getPosts("for-you");
-
-      setClips(
-        posts.filter(
-          (post) => post.type === "clip" && Boolean(post.videoUrl),
-        ),
-      );
+      setClips(nextClips);
     } catch (error) {
       setLoadError(
         error instanceof Error
@@ -63,11 +66,37 @@ function ClipsContent() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchClips]);
 
   useEffect(() => {
-    void loadClips();
-  }, [loadClips]);
+    let active = true;
+
+    fetchClips()
+      .then((nextClips) => {
+        if (!active) return;
+
+        setLoadError("");
+        setClips(nextClips);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load Clips",
+        );
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [fetchClips]);
 
   async function handlePublish() {
     if (!selectedFile) {
@@ -107,6 +136,7 @@ function ClipsContent() {
       }
 
       setNotice("Your Clip has been published.");
+      setLoading(true);
       await loadClips();
     } catch (error) {
       setUploadError(
@@ -303,7 +333,14 @@ function ClipsContent() {
         <div className="aio-clips-state">
           <h2>Could not load Clips</h2>
           <p>{loadError}</p>
-          <button type="button" onClick={() => void loadClips()}>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError("");
+              void loadClips();
+            }}
+          >
             Try again
           </button>
         </div>

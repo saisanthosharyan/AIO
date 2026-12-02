@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -88,21 +89,15 @@ export default function DiscoverPage() {
       query.trim();
 
     if (!trimmedQuery) {
-      setUsers([]);
-      setPosts([]);
-      setError("");
-      setLoading(false);
-
       return;
     }
+
+    let cancelled = false;
 
     const timeout =
       window.setTimeout(
         async () => {
           try {
-            setLoading(true);
-            setError("");
-
             const [
               userResults,
               postResults,
@@ -116,9 +111,17 @@ export default function DiscoverPage() {
                 ),
               ]);
 
+            if (cancelled) {
+              return;
+            }
+
             setUsers(userResults);
             setPosts(postResults);
           } catch (err) {
+            if (cancelled) {
+              return;
+            }
+
             console.error(
               "Discover search error:",
               err,
@@ -131,17 +134,36 @@ export default function DiscoverPage() {
             setUsers([]);
             setPosts([]);
           } finally {
-            setLoading(false);
+            if (!cancelled) {
+              setLoading(false);
+            }
           }
         },
         300,
       );
 
-    return () =>
-      window.clearTimeout(
-        timeout,
-      );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
   }, [query]);
+
+  const handleSearchChange = (
+    value: string,
+  ) => {
+    setQuery(value);
+
+    if (!value.trim()) {
+      setUsers([]);
+      setPosts([]);
+      setError("");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+  };
 
   const handleFollowToggle =
     async (
@@ -242,7 +264,7 @@ export default function DiscoverPage() {
             placeholder="Search people, usernames or posts..."
             value={query}
             onChange={(event) =>
-              setQuery(
+              handleSearchChange(
                 event.target.value,
               )
             }
@@ -367,7 +389,7 @@ export default function DiscoverPage() {
                 <button
                   type="button"
                   onClick={() =>
-                    setQuery("")
+                    handleSearchChange("")
                   }
                 >
                   Clear search

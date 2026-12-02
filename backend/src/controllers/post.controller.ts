@@ -4,6 +4,8 @@ import type {
 } from "express";
 
 import mongoose from "mongoose";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { PostModel } from "../models/Post.js";
 import { LikeModel } from "../models/Like.js";
 import { BookmarkModel } from "../models/Bookmark.js";
@@ -61,13 +63,25 @@ export async function createPost(
     }
 
     if (requestedType === "clip") {
-      const validClipUrl =
-        /^\/uploads\/clips\/[a-f0-9-]{36}\.(mp4|webm)$/i.test(videoUrl);
+      // Clip URLs must point to a file uploaded by the authenticated user.
+      // The upload route creates filenames in the format:
+      // <userId>-<UUID>.mp4 or <userId>-<UUID>.webm
+      const clipUrlMatch =
+        /^\/uploads\/clips\/([a-zA-Z0-9_-]+)-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.(mp4|webm)$/i.exec(videoUrl);
 
-      if (!validClipUrl) {
+      const uploaderId = clipUrlMatch?.[1];
+      const clipId = clipUrlMatch?.[2];
+      const extension = clipUrlMatch?.[3]?.toLowerCase();
+
+      if (
+        !uploaderId ||
+        !clipId ||
+        (extension !== "mp4" && extension !== "webm") ||
+        uploaderId !== String(userId)
+      ) {
         response.status(400).json({
           success: false,
-          message: "A valid uploaded video is required for a Clip",
+          message: "A valid video uploaded by your account is required for a Clip",
         });
         return;
       }
@@ -78,6 +92,56 @@ export async function createPost(
           message: "Clips cannot be attached to a Space or an image",
         });
         return;
+      }
+
+      const filename = `${uploaderId}-${clipId}.${extension}`;
+      const clipsDirectory = path.resolve(
+        process.cwd(),
+        "uploads",
+        "clips",
+      );
+      const clipPath = path.join(clipsDirectory, filename);
+
+      let clipFile: Awaited<ReturnType<typeof fs.open>> | undefined;
+
+      try {
+        clipFile = await fs.open(clipPath, "r");
+
+        const header = Buffer.alloc(12);
+        const { bytesRead } = await clipFile.read(
+          header,
+          0,
+          header.length,
+          0,
+        );
+
+        const isMp4 =
+          extension === "mp4" &&
+          bytesRead >= 8 &&
+          header.toString("ascii", 4, 8) === "ftyp";
+
+        const isWebm =
+          extension === "webm" &&
+          bytesRead >= 4 &&
+          header.subarray(0, 4).equals(
+            Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+          );
+
+        if (!isMp4 && !isWebm) {
+          response.status(400).json({
+            success: false,
+            message: "The uploaded file does not have a valid MP4 or WebM signature",
+          });
+          return;
+        }
+      } catch {
+        response.status(400).json({
+          success: false,
+          message: "Uploaded video does not exist or cannot be read",
+        });
+        return;
+      } finally {
+        await clipFile?.close();
       }
     } else if (videoUrl) {
       response.status(400).json({
